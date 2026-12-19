@@ -1,22 +1,19 @@
 /* D'TANIQUE ads landing page: lean controller (vanilla JS) */
 (() => {
   'use strict';
+
   const D = {
-    phoneHref: '+910000000000',          // <- replace with clinic number
-    whatsappNumber: '910000000000',      // <- replace (country code + number, no +)
-    formEndpoint: '',                    // <- optional CRM / webhook URL (POST JSON)
-    ga4: 'GA4_MEASUREMENT_ID_PLACEHOLDER',
-    adsConversion: 'AW-GOOGLE_ADS_CONVERSION_ID_PLACEHOLDER/CONVERSION_LABEL_PLACEHOLDER',
+    phoneHref: '+910000000000',
+    whatsappNumber: '910000000000',
   };
   const C = Object.assign({}, D, window.PAGE_CONFIG || {});
-  const ph = (v) => !v || String(v).includes('PLACEHOLDER');
   document.documentElement.classList.add('js');
 
   const track = (name, extra) => {
     if (typeof window.gtag !== 'function') return;
     window.gtag('event', name, Object.assign({ treatment: C.treatmentName, page: C.pageSlug }, extra));
   };
-  const waUrl = (msg) => `https://wa.me/${C.whatsappNumber}?text=${encodeURIComponent(msg || C.whatsappDefaultMessage)}`;
+  const waUrl = () => `https://wa.me/${C.whatsappNumber}?text=${encodeURIComponent(C.whatsappDefaultMessage)}`;
 
   document.querySelectorAll('[data-call]').forEach((a) => { a.href = `tel:${C.phoneHref}`; a.addEventListener('click', () => track('call_click')); });
   document.querySelectorAll('[data-wa]').forEach((a) => { a.href = waUrl(); a.target = '_blank'; a.rel = 'noopener'; a.addEventListener('click', () => track('whatsapp_click')); });
@@ -145,41 +142,202 @@
     new IntersectionObserver(([e]) => bar.classList.toggle('show', !e.isIntersecting), { threshold: 0 }).observe(hero);
   }
 
-  /* form */
-  const form = document.getElementById('lead-form'); if (!form) return;
-  const nameI = form.fullName, mobI = form.mobileNumber, timeI = form.elements.preferredTime, fb = document.getElementById('fb'), btn = form.querySelector('button');
-  const err = (el, m) => { if (m) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid'); document.getElementById(el.id + '-e').textContent = m || ''; return !m; };
-  const norm = (r) => { const d = r.replace(/\D/g, ''); return d.length === 12 && d.startsWith('91') ? d.slice(2) : d.length === 11 && d[0] === '0' ? d.slice(1) : d; };
-  const vName = () => err(nameI, !nameI.value.trim() ? 'Please enter your name.' : !/^[a-zA-Z\s.'-]{2,}$/.test(nameI.value.trim()) ? 'Please use letters only.' : '');
-  const vMob = () => err(mobI, !/^[6-9]\d{9}$/.test(norm(mobI.value)) ? 'Enter a valid 10-digit mobile number.' : '');
-  const vTime = () => err(timeI, !timeI.value ? 'Please select when you would like to visit.' : '');
-  nameI.addEventListener('blur', vName); mobI.addEventListener('blur', vMob);
-  timeI.addEventListener('change', vTime);
-  const show = (msg, bad) => { fb.hidden = false; fb.className = 'fb' + (bad ? ' bad' : ''); fb.textContent = msg; };
+})();
 
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!(vName() & vMob() & vTime())) return;
-    const selectedTime = timeI.value;
-    const payload = { fullName: nameI.value.trim(), mobileNumber: norm(mobI.value), preferredTime: selectedTime, treatment: C.treatmentName, sourcePage: C.pageSlug, submittedAt: new Date().toISOString() };
-    const done = () => {
-      track('generate_lead');
-      if (!ph(C.adsConversion) && typeof window.gtag === 'function') window.gtag('event', 'conversion', { send_to: C.adsConversion });
-      show('Thank you! Our team will call you shortly to confirm your slot.');
-      form.reset();
+/* D'TANIQUE – Multi-page enhancements */
+(() => {
+  'use strict';
+
+  /* 1. Mobile navigation drawer toggle */
+  const toggle = document.getElementById('nav-toggle');
+  const drawer = document.getElementById('mob-drawer');
+  if (toggle && drawer) {
+    toggle.addEventListener('click', () => {
+      const open = drawer.classList.toggle('open');
+      toggle.setAttribute('aria-expanded', String(open));
+      drawer.setAttribute('aria-hidden', String(!open));
+    });
+    drawer.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => {
+        drawer.classList.remove('open');
+        toggle.setAttribute('aria-expanded', 'false');
+        drawer.setAttribute('aria-hidden', 'true');
+      });
+    });
+  }
+
+  /* 2. Interactive Treatments Atelier Showcase & Category Filter */
+  const filterBtns = [...document.querySelectorAll('.filter-btn')];
+  const rows = [...document.querySelectorAll('.atelier-row')];
+  const countLabel = document.getElementById('treatment-count');
+  const stage = document.getElementById('atelier-stage');
+
+  if (rows.length) {
+    const stageFrame = document.getElementById('stage-media-frame');
+    const stageImg = document.getElementById('stage-img');
+    const stageFallback = document.getElementById('stage-fallback-title');
+    const stageIndex = document.getElementById('stage-index');
+    const stageMeta = document.getElementById('stage-meta');
+    const stageTitle = document.getElementById('stage-title');
+    const stageDesc = document.getElementById('stage-desc');
+    const stagePoints = document.getElementById('stage-points');
+    const stageCta = document.getElementById('stage-cta');
+    const stageCtaLabel = document.getElementById('stage-cta-label');
+    const stageCounter = document.getElementById('stage-counter');
+    const prevBtn = document.getElementById('stage-prev');
+    const nextBtn = document.getElementById('stage-next');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let switchTimer;
+
+    const getVisibleRows = () => rows.filter((r) => !r.hidden);
+
+    const updateStageContent = (row, visibleRows) => {
+      if (!stage) return;
+      const d = row.dataset;
+      if (stageImg) {
+        if (stageFrame) stageFrame.classList.remove('is-fallback');
+        stageImg.src = d.img || '';
+        stageImg.alt = d.alt || d.title || 'Treatment at D\'TANIQUE';
+      }
+      if (stageFallback) stageFallback.textContent = d.title || '';
+      if (stageIndex) stageIndex.textContent = d.index || '';
+      if (stageMeta) stageMeta.textContent = d.meta || '';
+      if (stageTitle) stageTitle.textContent = d.title || '';
+      if (stageDesc) stageDesc.textContent = d.desc || '';
+      if (stageCta) stageCta.href = d.href || '#';
+      if (stageCtaLabel) stageCtaLabel.textContent = d.cta || 'Explore Treatment';
+      if (stagePoints) {
+        const items = (d.focus || '')
+          .split('·')
+          .map((item) => item.trim())
+          .filter(Boolean);
+        stagePoints.innerHTML = '';
+        items.forEach((txt) => {
+          const li = document.createElement('li');
+          li.textContent = txt;
+          stagePoints.appendChild(li);
+        });
+      }
+      if (stageCounter) {
+        const pos = Math.max(1, visibleRows.indexOf(row) + 1);
+        const total = visibleRows.length;
+        stageCounter.textContent = `Treatment ${String(pos).padStart(2, '0')} of ${String(total).padStart(2, '0')}`;
+      }
     };
-    if (C.formEndpoint) {
-      btn.disabled = true;
-      try {
-        const r = await fetch(C.formEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-        if (!r.ok) throw new Error(r.status);
-        done();
-      } catch (_) { show('Could not submit right now. Please call or WhatsApp us.', true); }
-      btn.disabled = false;
-    } else {
-      /* No backend yet: send the enquiry to the clinic on WhatsApp so no lead is lost */
-      done();
-      window.open(waUrl(`${C.whatsappDefaultMessage}\nName: ${payload.fullName}\nMobile: ${payload.mobileNumber}\nPreferred visit: ${payload.preferredTime}`), '_blank', 'noopener');
+
+    const selectRow = (targetRow, animate = true) => {
+      if (!targetRow) return;
+      const visibleRows = getVisibleRows();
+      rows.forEach((r) => {
+        const active = r === targetRow;
+        r.classList.toggle('is-active', active);
+        const btn = r.querySelector('.atelier-trigger');
+        if (btn) btn.setAttribute('aria-selected', String(active));
+      });
+
+      if (!stage) return;
+      window.clearTimeout(switchTimer);
+      if (animate && !reducedMotion) {
+        stage.classList.add('is-switching');
+        switchTimer = window.setTimeout(() => {
+          updateStageContent(targetRow, visibleRows);
+          stage.classList.remove('is-switching');
+        }, 150);
+      } else {
+        stage.classList.remove('is-switching');
+        updateStageContent(targetRow, visibleRows);
+      }
+    };
+
+    rows.forEach((row) => {
+      const trigger = row.querySelector('.atelier-trigger');
+      if (!trigger) return;
+
+      trigger.addEventListener('click', () => {
+        if (!row.classList.contains('is-active')) {
+          selectRow(row, true);
+        }
+      });
+
+      trigger.addEventListener('keydown', (event) => {
+        const visible = getVisibleRows();
+        const idx = visible.indexOf(row);
+        if (idx === -1) return;
+        let nextIdx = -1;
+        if (event.key === 'ArrowDown') nextIdx = (idx + 1) % visible.length;
+        else if (event.key === 'ArrowUp') nextIdx = (idx - 1 + visible.length) % visible.length;
+        else if (event.key === 'Home') nextIdx = 0;
+        else if (event.key === 'End') nextIdx = visible.length - 1;
+        if (nextIdx !== -1) {
+          event.preventDefault();
+          const nextRow = visible[nextIdx];
+          selectRow(nextRow, true);
+          nextRow.querySelector('.atelier-trigger')?.focus();
+        }
+      });
+    });
+
+    if (prevBtn) {
+      prevBtn.addEventListener('click', () => {
+        const visible = getVisibleRows();
+        if (!visible.length) return;
+        const curr = visible.findIndex((r) => r.classList.contains('is-active'));
+        const prevIdx = curr <= 0 ? visible.length - 1 : curr - 1;
+        selectRow(visible[prevIdx], true);
+      });
     }
+
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        const visible = getVisibleRows();
+        if (!visible.length) return;
+        const curr = visible.findIndex((r) => r.classList.contains('is-active'));
+        const nextIdx = curr === -1 ? 0 : (curr + 1) % visible.length;
+        selectRow(visible[nextIdx], true);
+      });
+    }
+
+    if (filterBtns.length) {
+      const applyFilter = (cat) => {
+        let firstVisible = null;
+        let visibleCount = 0;
+        rows.forEach((row) => {
+          const cats = (row.dataset.category || '').split(/\s+/);
+          const match = cat === 'all' || cats.includes(cat);
+          row.hidden = !match;
+          if (match) {
+            visibleCount += 1;
+            if (!firstVisible) firstVisible = row;
+          }
+        });
+
+        filterBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === cat)));
+        if (countLabel) {
+          countLabel.textContent = `${visibleCount} treatment${visibleCount === 1 ? '' : 's'} shown`;
+        }
+
+        const currentActive = rows.find((r) => r.classList.contains('is-active') && !r.hidden);
+        if (currentActive) {
+          selectRow(currentActive, false);
+        } else if (firstVisible) {
+          selectRow(firstVisible, true);
+        }
+      };
+
+      filterBtns.forEach((btn) => {
+        btn.addEventListener('click', () => applyFilter(btn.dataset.filter || 'all'));
+      });
+    }
+  }
+
+  /* 3. Image fallback handler */
+  document.querySelectorAll('.media-frame img').forEach((img) => {
+    const markFallback = () => {
+      const frame = img.closest('.media-frame');
+      if (frame) frame.classList.add('is-fallback');
+    };
+    if (img.complete && img.naturalWidth === 0) markFallback();
+    img.addEventListener('error', markFallback);
   });
 })();
