@@ -21,7 +21,7 @@
     e.preventDefault();
     const f = document.getElementById('book');
     f.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(() => document.getElementById('fullName').focus({ preventScroll: true }), 500);
+    setTimeout(() => f.querySelector('input')?.focus({ preventScroll: true }), 500);
     track('book_click');
   }));
   const y = document.getElementById('yr'); if (y) y.textContent = new Date().getFullYear();
@@ -142,6 +142,153 @@
     new IntersectionObserver(([e]) => bar.classList.toggle('show', !e.isIntersecting), { threshold: 0 }).observe(hero);
   }
 
+})();
+
+/* Google Sheets lead form submission */
+(() => {
+  'use strict';
+
+  const config = window.PAGE_CONFIG || {};
+  const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxqx50UyJqkPQoCWuMBV-kU0-iXaLiRh76aKITDb_9rPrZmQEnzMvbj8lpr4nilT2fJiA/exec'; // Paste the deployed Apps Script /exec URL here.
+  const forms = [...document.querySelectorAll('#lead-form, #contact-form')];
+  if (!forms.length) return;
+
+  const frame = document.createElement('iframe');
+  frame.name = 'google-sheets-submit-frame';
+  frame.title = 'Google Sheets form submission';
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+  document.body.appendChild(frame);
+
+  const pendingRequests = new Map();
+  const showStatus = (element, message) => {
+    if (!element) return;
+    element.textContent = message;
+    element.hidden = false;
+  };
+
+  const completeRequest = (requestId, ok) => {
+    const request = pendingRequests.get(requestId);
+    if (!request) return;
+
+    window.clearTimeout(request.timeout);
+    pendingRequests.delete(requestId);
+    if (request.button) {
+      request.button.disabled = false;
+      request.button.removeAttribute('aria-busy');
+    }
+
+    if (ok) {
+      request.form.reset();
+      request.form.querySelectorAll('.err').forEach((error) => { error.textContent = ''; });
+      request.form.querySelectorAll('[aria-invalid="true"]').forEach((field) => field.removeAttribute('aria-invalid'));
+      showStatus(request.status, 'Thank you. Your request has been received, and our team will contact you.');
+      if (typeof window.gtag === 'function') {
+        window.gtag('event', 'lead_submit', { treatment: request.treatment, page: window.location.pathname });
+      }
+    } else {
+      showStatus(request.status, 'We could not save your request. Please try again or call the clinic.');
+    }
+  };
+
+  window.addEventListener('message', (event) => {
+    if (!event.data || event.data.type !== 'dtanique-sheet-submit' || typeof event.data.requestId !== 'string') return;
+    if (!pendingRequests.has(event.data.requestId)) return;
+    completeRequest(event.data.requestId, event.data.ok === true);
+  });
+
+  const getField = (form, name) => form.querySelector(`[name="${name}"]`);
+
+  forms.forEach((form) => {
+    const button = form.querySelector('button[type="button"]');
+    const status = form.querySelector('.fb');
+    if (button) button.type = 'submit';
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+
+      const nameField = getField(form, 'fullName');
+      const phoneField = getField(form, 'mobileNumber');
+      const timeField = getField(form, 'preferredTime');
+      const treatmentField = getField(form, 'treatment');
+      const notesField = getField(form, 'notes');
+      const name = nameField ? nameField.value.trim() : '';
+      const phone = phoneField ? phoneField.value.trim() : '';
+      const digits = phone.replace(/\D/g, '');
+      const normalizedPhone = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+      const preferredTime = timeField ? timeField.value.trim() : '';
+      const treatment = treatmentField ? treatmentField.value.trim() : (config.treatmentName || document.title);
+      let valid = true;
+
+      form.querySelectorAll('.err').forEach((error) => { error.textContent = ''; });
+      form.querySelectorAll('[aria-invalid="true"]').forEach((field) => field.removeAttribute('aria-invalid'));
+      if (status) status.hidden = true;
+
+      const reportError = (field, message) => {
+        if (!field) return;
+        field.setAttribute('aria-invalid', 'true');
+        const error = document.getElementById(`${field.id}-e`);
+        if (error) error.textContent = message;
+        if (valid) field.focus();
+        valid = false;
+      };
+
+      if (!name) reportError(nameField, 'Please enter your full name.');
+      if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+        reportError(phoneField, 'Please enter a valid 10-digit mobile number.');
+      }
+      if (!preferredTime) reportError(timeField, 'Please select a preferred visit time.');
+      if (treatmentField && !treatment) reportError(treatmentField, 'Please select a treatment or concern.');
+      if (name.length > 120 && nameField) reportError(nameField, 'Please keep your name under 120 characters.');
+      if (notesField && notesField.value.length > 1000) {
+        reportError(notesField, 'Please keep your notes under 1,000 characters.');
+      }
+
+      if (!valid) return;
+
+      const endpoint = config.googleSheetsEndpoint || SHEETS_WEB_APP_URL;
+      if (!endpoint) {
+        showStatus(status, 'Google Sheets is not connected yet. Please call the clinic to request an appointment.');
+        return;
+      }
+
+      const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const payload = {
+        requestId,
+        fullName: name,
+        mobileNumber: phone,
+        treatment,
+        preferredTime,
+        notes: notesField ? notesField.value.trim() : '',
+        sourcePage: window.location.pathname
+      };
+
+      const postForm = document.createElement('form');
+      postForm.method = 'POST';
+      postForm.action = endpoint;
+      postForm.target = frame.name;
+      const payloadField = document.createElement('input');
+      payloadField.type = 'hidden';
+      payloadField.name = 'payload';
+      payloadField.value = JSON.stringify(payload);
+      postForm.appendChild(payloadField);
+      document.body.appendChild(postForm);
+
+      if (button) {
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+      }
+      showStatus(status, 'Sending your request...');
+      const timeout = window.setTimeout(() => {
+        completeRequest(requestId, false);
+        showStatus(status, 'We could not confirm your request was saved. Please call the clinic before submitting again.');
+      }, 30000);
+      pendingRequests.set(requestId, { form, button, status, treatment, timeout });
+      postForm.submit();
+      postForm.remove();
+    });
+  });
 })();
 
 /* D'TANIQUE – Multi-page enhancements */
